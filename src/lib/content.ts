@@ -71,6 +71,32 @@ export const statusTone: Record<CatStatus, 'sage' | 'peach' | 'mute'> = {
 };
 const statusRank: Record<CatStatus, number> = { 园区活动: 0, 已领养: 1, 失踪: 2 };
 
+/**
+ * 花色分组：档案里的 appearance 是随手写的（“玳瑁猫”“断尾，古典虎斑猫”“白猫，带一点橘”），
+ * 这里按逗号分句，从前往后找第一个认得的花色。都认不出时，去掉末尾的“猫”字自成一组。
+ */
+const COATS: [string, RegExp][] = [
+  ['橘白', /橘.*白|白.*橘|黄白/],
+  ['狸白', /狸.*白|白.*狸/],
+  ['彩狸', /彩狸/],
+  ['古典虎斑', /虎斑/],
+  ['奶牛', /奶牛/],
+  ['玳瑁', /玳瑁/],
+  ['三花', /三花/],
+  ['雀猫', /雀/],
+  ['狸花', /狸/],
+  ['橘猫', /橘|黄/],
+  ['黑猫', /黑/],
+  ['白猫', /白/],
+];
+
+export const coatOf = (appearance?: string) => {
+  if (!appearance) return undefined;
+  const clauses = appearance.split(/[，,、；;]/).map((s) => s.trim()).filter(Boolean);
+  for (const clause of clauses) for (const [name, pattern] of COATS) if (pattern.test(clause)) return name;
+  return clauses[0]?.replace(/猫$/, '') || undefined;
+};
+
 export const catFacts = (cat: Cat) => {
   const { appearance, sex, birthMonth, sterilized } = cat.data;
   const facts: string[] = [];

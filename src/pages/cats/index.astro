@@ -2,11 +2,19 @@
 import SiteLayout from '../../layouts/SiteLayout.astro';
 import CatCard from '../../components/CatCard.astro';
 import Icon from '../../components/Icon.astro';
-import { getCats, statusLabel, type CatStatus } from '../../lib/content';
+import { coatOf, getCats, statusLabel, type CatStatus } from '../../lib/content';
 
 const cats = await getCats();
 const statuses: CatStatus[] = ['园区活动', '已领养', '失踪'];
 const countOf = (status: CatStatus) => cats.filter((cat) => cat.data.status === status).length;
+
+// 花色按只数从多到少排
+const coatCounts = new Map<string, number>();
+for (const cat of cats) {
+  const coat = coatOf(cat.data.appearance);
+  if (coat) coatCounts.set(coat, (coatCounts.get(coat) ?? 0) + 1);
+}
+const coats = [...coatCounts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN'));
 ---
 
 <SiteLayout title="园区的猫" description="PCL 园区里每一只猫的照片、性格和故事。">
@@ -32,6 +40,17 @@ const countOf = (status: CatStatus) => cats.filter((cat) => cat.data.status === 
           ))
         }
       </div>
+      <div class="coats" role="group" aria-label="按花色筛选">
+        <button class="coat" type="button" data-coat="" aria-pressed="true">全部花色</button>
+        {
+          coats.map(([coat, count]) => (
+            <button class="coat" type="button" data-coat={coat} aria-pressed="false">
+              <span class="swatch" data-swatch={coat} aria-hidden="true" />
+              {coat} <small>{count}</small>
+            </button>
+          ))
+        }
+      </div>
     </div>
 
     <div class="grid">
@@ -42,6 +61,7 @@ const countOf = (status: CatStatus) => cats.filter((cat) => cat.data.status === 
             data-reveal
             style={`--i: ${index % 4}`}
             data-status={cat.data.status}
+            data-coat={coatOf(cat.data.appearance) ?? ''}
             data-search={`${cat.data.name} ${cat.data.appearance ?? ''}`.toLowerCase()}
           >
             <CatCard cat={cat} eager={index < 4} />
@@ -59,42 +79,71 @@ const countOf = (status: CatStatus) => cats.filter((cat) => cat.data.status === 
 
 <script>
   const search = document.querySelector<HTMLInputElement>('#cat-search')!;
-  const chips = [...document.querySelectorAll<HTMLButtonElement>('.chip')];
+  const statusChips = [...document.querySelectorAll<HTMLButtonElement>('.chip[data-status]')];
+  const coatChips = [...document.querySelectorAll<HTMLButtonElement>('.coat[data-coat]')];
   const items = [...document.querySelectorAll<HTMLElement>('.item')];
   const empty = document.querySelector<HTMLElement>('#cat-empty')!;
   const params = new URLSearchParams(location.search);
   let status = params.get('status') ?? '';
+  let coat = params.get('coat') ?? '';
   search.value = params.get('q') ?? '';
+
+  const matchStatus = (item: HTMLElement, value = status) => !value || item.dataset.status === value;
+  const matchCoat = (item: HTMLElement, value = coat) => !value || item.dataset.coat === value;
+
+  // 两组筛选互相影响数字：选了花色，状态旁边就是这种花色的只数；反过来也一样
+  const setCount = (chip: HTMLButtonElement, count: number) => {
+    const small = chip.querySelector('small');
+    if (small) small.textContent = String(count);
+    chip.classList.toggle('is-zero', count === 0);
+  };
 
   const update = () => {
     const query = search.value.trim().toLowerCase();
     let shown = 0;
     for (const item of items) {
-      const visible = (!status || item.dataset.status === status) && (item.dataset.search ?? '').includes(query);
+      const visible = matchStatus(item) && matchCoat(item) && (item.dataset.search ?? '').includes(query);
       item.hidden = !visible;
       if (visible) {
         shown++;
         item.classList.add('is-in');
       }
     }
-    for (const chip of chips) chip.setAttribute('aria-pressed', String(chip.dataset.status === status));
+    for (const chip of statusChips) {
+      const value = chip.dataset.status ?? '';
+      chip.setAttribute('aria-pressed', String(value === status));
+      setCount(chip, items.filter((item) => matchStatus(item, value) && matchCoat(item)).length);
+    }
+    for (const chip of coatChips) {
+      const value = chip.dataset.coat ?? '';
+      chip.setAttribute('aria-pressed', String(value === coat));
+      if (value) setCount(chip, items.filter((item) => matchStatus(item) && matchCoat(item, value)).length);
+    }
     empty.hidden = shown > 0;
 
     const next = new URLSearchParams();
     if (query) next.set('q', query);
     if (status) next.set('status', status);
+    if (coat) next.set('coat', coat);
     const qs = next.toString();
     history.replaceState(null, '', qs ? `?${qs}` : location.pathname);
   };
 
-  for (const chip of chips) {
+  for (const chip of statusChips) {
     chip.addEventListener('click', () => {
       status = chip.dataset.status ?? '';
       update();
     });
   }
+  for (const chip of coatChips) {
+    chip.addEventListener('click', () => {
+      // 再点一次已选中的花色就取消
+      coat = chip.dataset.coat && chip.dataset.coat !== coat ? chip.dataset.coat : '';
+      update();
+    });
+  }
   search.addEventListener('input', update);
-  if (search.value || status) update();
+  if (search.value || status || coat) update();
 </script>
 
 <style>
@@ -102,6 +151,105 @@ const countOf = (status: CatStatus) => cats.filter((cat) => cat.data.status === 
     display: grid;
     gap: 12px;
     margin-bottom: 24px;
+  }
+
+  /* 花色：换行排开，一眼能看到每种有几只 */
+  .coats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .coat {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 12px;
+    border-radius: 999px;
+    font-size: 14px;
+    color: var(--text-soft);
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--line);
+    transition:
+      background 0.2s,
+      color 0.2s,
+      box-shadow 0.2s,
+      opacity 0.2s;
+  }
+
+  .coat:hover {
+    color: var(--navy);
+    background: var(--card);
+  }
+
+  .coat[aria-pressed='true'] {
+    background: var(--gold-soft);
+    color: var(--gold-ink);
+    box-shadow: inset 0 0 0 1px var(--gold);
+  }
+
+  .coat small {
+    font-size: 12px;
+    opacity: 0.7;
+  }
+
+  .coat.is-zero:not([aria-pressed='true']) {
+    opacity: 0.45;
+  }
+
+  /* 花色小色块，大致画出毛色 */
+  .swatch {
+    --orange: #e6a057;
+    --cream: #fffaf2;
+    --ink: #2e2a27;
+    --tabby: #8c7a66;
+    --tabby-dark: #54463a;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--line-strong);
+    box-shadow: inset 0 0 0 1px rgb(46 42 39 / 0.18);
+  }
+
+  .swatch[data-swatch='橘猫'] {
+    background: repeating-linear-gradient(135deg, var(--orange) 0 3px, #d68a40 3px 5px);
+  }
+  .swatch[data-swatch='橘白'] {
+    background: linear-gradient(135deg, var(--orange) 50%, var(--cream) 50%);
+  }
+  .swatch[data-swatch='狸花'] {
+    background: repeating-linear-gradient(135deg, var(--tabby) 0 3px, var(--tabby-dark) 3px 5px);
+  }
+  .swatch[data-swatch='狸白'] {
+    background:
+      linear-gradient(135deg, transparent 50%, var(--cream) 50%),
+      repeating-linear-gradient(135deg, var(--tabby) 0 3px, var(--tabby-dark) 3px 5px);
+  }
+  .swatch[data-swatch='彩狸'] {
+    background: repeating-linear-gradient(135deg, var(--tabby) 0 3px, var(--orange) 3px 5px, var(--tabby-dark) 5px 7px);
+  }
+  .swatch[data-swatch='古典虎斑'] {
+    background: radial-gradient(circle at 50% 50%, var(--tabby-dark) 0 2px, var(--tabby) 2px 4px, var(--tabby-dark) 4px 5px, var(--tabby) 5px);
+  }
+  .swatch[data-swatch='奶牛'] {
+    background: linear-gradient(135deg, var(--ink) 50%, var(--cream) 50%);
+  }
+  .swatch[data-swatch='玳瑁'] {
+    background: conic-gradient(var(--ink) 0 25%, var(--orange) 0 45%, var(--ink) 0 70%, #b46a32 0 85%, var(--ink) 0);
+  }
+  .swatch[data-swatch='三花'] {
+    background: conic-gradient(var(--cream) 0 34%, var(--orange) 0 67%, var(--ink) 0);
+  }
+  .swatch[data-swatch='雀猫'] {
+    background: radial-gradient(circle at 50% 22%, var(--ink) 0 3px, var(--cream) 3.5px);
+  }
+  .swatch[data-swatch='黑猫'] {
+    background: var(--ink);
+  }
+  .swatch[data-swatch='白猫'] {
+    background: var(--cream);
   }
 
   .grid {
@@ -128,6 +276,10 @@ const countOf = (status: CatStatus) => cats.filter((cat) => cat.data.status === 
     .chips {
       margin: 0;
       padding: 0;
+    }
+
+    .coats {
+      grid-column: 1 / -1;
     }
   }
 
